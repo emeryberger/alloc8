@@ -519,21 +519,37 @@ static void alloc8_init_once() {
   }
 }
 
-// Strip DYLD_INSERT_LIBRARIES from the environment in the parent process so
-// that children inherit it cleanly. Without this, every child (plugin-
-// container, GPU helper, ...) loads our dylib too. In children, libxpc /
-// libsandbox / libsystem run in the very-early dyld-init phase using their
-// own private malloc zones — interposing free() in that window aborts with
-// "BUG IN CLIENT OF LIBMALLOC: POINTER BEING FREED WAS NOT ALLOCATED".
+// Children inherit DYLD_INSERT_LIBRARIES by default, like LD_PRELOAD on
+// Linux: an exec'd child (sh -c, a Python subprocess, clang -> ld, git's
+// helpers) loads the allocator too, unless it is a SIP-restricted or
+// hardened-runtime binary, for which dyld ignores DYLD_* regardless.
 //
-// Injecting only into the parent process is the standard pattern for macOS
-// allocator-replacement testing (the parent is where the bulk of the work
-// happens — chrome/JS thread, layout, networking; content processes do their
-// own allocator work that's separately interesting but not what the user is
-// testing here). Override with ALLOC8_NO_STRIP=1 if you do want injection in
-// children.
+// alloc8 used to unsetenv DYLD_INSERT_LIBRARIES here, because Firefox child
+// processes aborted with "BUG IN CLIENT OF LIBMALLOC: POINTER BEING FREED WAS
+// NOT ALLOCATED" while libsandbox compiled their sandbox profile in early
+// init. That predates the registered default-zone takeover below, which
+// lets libmalloc's pointer->zone lookups find the right zone for every
+// pointer. Firefox's own children are still put in passthrough by name
+// (detect_passthrough); Firefox itself has not been re-tested. Measured on macOS 26
+// (arm64/arm64e) with injection left on: bash, Python, clang -> ld, git and
+// its helpers, osascript, mdls, security, codesign and swift-frontend run
+// cleanly as injected children, as do children that call sandbox_init() or
+// carry the app-sandbox entitlement (tests/test_child_inherit.c).
+//
+// The strip was also harmful: removing DYLD_INSERT_LIBRARIES in an injected
+// app-sandboxed process makes its exec'd children die with SIGTRAP in
+// libsecinit (SYSCALL_SET_USERLAND_PROFILE). The parent's sandbox was set
+// up with the dylib inserted, and the likely cause is that an uninjected
+// child's profile no longer matches the one it inherits. Not stripping
+// avoids it.
+//
+// ALLOC8_STRIP=1 restores the old behavior: drop DYLD_INSERT_LIBRARIES so
+// only this process is instrumented. ALLOC8_NO_STRIP=1, the old opt-out, is
+// still accepted and overrides ALLOC8_STRIP.
 __attribute__((constructor(102)))
 static void alloc8_strip_dyld_for_children() {
+  const char* strip = getenv("ALLOC8_STRIP");
+  if (!strip || strip[0] != '1') return;
   if (getenv("ALLOC8_NO_STRIP")) return;
   if (detect_passthrough()) return;  // we ARE a child; nothing to do
   unsetenv("DYLD_INSERT_LIBRARIES");

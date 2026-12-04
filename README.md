@@ -396,15 +396,22 @@ is injected via `DYLD_INSERT_LIBRARIES`:
   `malloc_default_zone`, `malloc_create_zone`, `malloc_get_all_zones`,
   `malloc_zone_register`, or any of the per-zone alloc/free entry points;
   doing so corrupts libsandbox's zone bookkeeping in child processes.
-- **`DYLD_INSERT_LIBRARIES` strip-for-children.** A constructor strips
-  `DYLD_INSERT_LIBRARIES` from the parent's environment, so spawned helpers
-  run with libSystem only. The parent process remains fully instrumented.
-  Override with `ALLOC8_NO_STRIP=1` if you want injection in children too;
-  alloc8 will then auto-detect known Firefox child-process names
+- **Children inherit the allocator.** `DYLD_INSERT_LIBRARIES` stays in the
+  environment, so exec'd children (`sh -c`, Python subprocesses, clang and
+  ld, git's helpers) load the allocator too, as with `LD_PRELOAD` on Linux.
+  dyld still ignores `DYLD_*` for SIP-protected binaries (`/bin`, `/usr/bin`,
+  `xcrun` shims) and hardened-runtime binaries, so those children run with
+  libSystem only. Sandboxed children work: children that call
+  `sandbox_init()` or carry the app-sandbox entitlement run injected
+  (`tests/test_child_inherit.c`). Known Firefox child-process names
   (`plugin-container`, `Nightly GPU Helper`, `Nightly Media Plugin Helper`,
-  `Nightly Security Module Helper`) and run them in passthrough mode (every
-  `replace_*` calls libSystem directly, leaving the user allocator out of
-  the child).
+  `Nightly Security Module Helper`) are auto-detected and run in passthrough
+  mode (every `replace_*` calls libSystem directly). Set `ALLOC8_STRIP=1` to
+  instrument only the first process: alloc8 then removes
+  `DYLD_INSERT_LIBRARIES` from its environment at load. Don't combine that
+  with app-sandboxed programs: their exec'd children then die with SIGTRAP
+  in libsecinit. Earlier versions stripped by default; `ALLOC8_NO_STRIP=1`
+  is still accepted and overrides `ALLOC8_STRIP`.
 
 ### Verified
 
@@ -425,8 +432,8 @@ Set `ALLOC8_STATS=1` and the dylib will dump a stats block to stderr every
 200,000 user-allocator `malloc` calls. Output includes:
 
 - per-call counts split into `user` (routed to your allocator) and
-  `passthrough` (routed to libSystem, in child processes when
-  `ALLOC8_NO_STRIP=1`)
+  `passthrough` (routed to libSystem, in passthrough-mode processes such as
+  Firefox's children)
 - `free → libSystem` and `free dropped (foreign)` — pointers that arrived
   at our `free` interposer but came from outside our allocator
 - a histogram of requested sizes (power-of-2 buckets, 1 byte through
@@ -491,7 +498,8 @@ is free.
 | `ALLOC8_STATS=1`           | Enable per-call counters and the size histogram. Dumps to stderr every 200,000 user-allocator `malloc` calls.                  |
 | `ALLOC8_DEBUG=1`           | One-line diagnostic at init: which proc, whether passthrough is on, libSystem `malloc_zone_from_ptr` resolution result.        |
 | `ALLOC8_PASSTHROUGH=1`     | Force passthrough mode in this process — every `replace_*` calls libSystem instead of the user allocator. `=0` forces it off. |
-| `ALLOC8_NO_STRIP=1`        | Don't strip `DYLD_INSERT_LIBRARIES` from the parent's environment. Children will then load alloc8 (and may hit sandbox aborts; alloc8 falls back to passthrough mode for known Firefox child names but other apps may still need work). |
+| `ALLOC8_STRIP=1`           | Remove `DYLD_INSERT_LIBRARIES` from the environment at load, so exec'd children run without alloc8. Off by default: children inherit the allocator. Breaks the children of app-sandboxed programs (SIGTRAP in libsecinit). |
+| `ALLOC8_NO_STRIP=1`        | Former opt-out of stripping, now the default. Still accepted, and overrides `ALLOC8_STRIP`. |
 
 ### Windows
 - Uses [Microsoft Detours](https://github.com/microsoft/Detours) (auto-fetched via CMake)
