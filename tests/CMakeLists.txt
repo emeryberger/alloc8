@@ -82,6 +82,41 @@ if(TARGET simple_heap)
                COMMAND ${CMAKE_COMMAND} -E env ${PRELOAD_ENV}
                        $<TARGET_FILE:test_fork_system_zone>)
       add_test(NAME test_fork_system_zone_native COMMAND test_fork_system_zone)
+
+      # Exec'd children inherit DYLD_INSERT_LIBRARIES (like LD_PRELOAD) and
+      # run cleanly with the allocator loaded, including sandboxed children;
+      # ALLOC8_STRIP=1 restores parent-only injection.
+      set(CHILD_ENV ${PRELOAD_ENV} "ALLOC8_TEST_PRELOAD=$<TARGET_FILE:simple_heap>")
+      add_executable(test_child_inherit test_child_inherit.c)
+      add_test(NAME test_child_inherit_interposed
+               COMMAND ${CMAKE_COMMAND} -E env ${CHILD_ENV}
+                       $<TARGET_FILE:test_child_inherit> inherit)
+      add_test(NAME test_child_inherit_interposed_sandbox
+               COMMAND ${CMAKE_COMMAND} -E env ${CHILD_ENV}
+                       $<TARGET_FILE:test_child_inherit> inherit --sandbox)
+      add_test(NAME test_child_inherit_interposed_no_takeover
+               COMMAND ${CMAKE_COMMAND} -E env ${CHILD_ENV} ALLOC8_ZONE=0
+                       $<TARGET_FILE:test_child_inherit> inherit)
+      add_test(NAME test_child_inherit_interposed_strip
+               COMMAND ${CMAKE_COMMAND} -E env ${CHILD_ENV} ALLOC8_STRIP=1
+                       $<TARGET_FILE:test_child_inherit> strip)
+
+      # App-sandboxed variant: libsecinit sandboxes each process during
+      # libSystem init. Stripping DYLD_INSERT_LIBRARIES in such a process
+      # made its children die with SIGTRAP; they must run injected. Skips
+      # (77) if the host does not apply the app sandbox.
+      add_executable(test_child_inherit_appsb test_child_inherit.c)
+      target_link_options(test_child_inherit_appsb PRIVATE
+        "LINKER:-sectcreate,__TEXT,__info_plist,${CMAKE_CURRENT_SOURCE_DIR}/child_inherit_appsb.plist")
+      add_custom_command(TARGET test_child_inherit_appsb POST_BUILD
+        COMMAND codesign --force --sign - --identifier org.alloc8.test-child-inherit-appsb
+                --entitlements ${CMAKE_CURRENT_SOURCE_DIR}/child_inherit_appsb.entitlements
+                $<TARGET_FILE:test_child_inherit_appsb>
+        VERBATIM)
+      add_test(NAME test_child_inherit_interposed_appsb
+               COMMAND ${CMAKE_COMMAND} -E env ${CHILD_ENV}
+                       $<TARGET_FILE:test_child_inherit_appsb> inherit)
+      set_tests_properties(test_child_inherit_interposed_appsb PROPERTIES SKIP_RETURN_CODE 77)
     endif()
   endif()
 endif()
