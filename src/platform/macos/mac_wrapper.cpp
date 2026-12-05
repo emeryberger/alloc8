@@ -428,10 +428,29 @@ void* replace_calloc(size_t count, size_t size) {
   return p;
 }
 
+// Passthrough must cover EVERY allocating entry point, not just malloc/calloc/
+// realloc/posix_memalign: in passthrough replace_free hands every pointer to
+// libSystem's free, so a block from the user allocator aborts there ("BUG IN
+// CLIENT OF LIBMALLOC: POINTER BEING FREED WAS NOT ALLOCATED"). strdup was
+// the visible one -- libxpc strdup's the environment in libSystem_initializer
+// and frees it moments later -- with any allocator not layered on the system
+// malloc (tests/test_passthrough_apis.c with tests/mmap_heap.cpp).
+static inline void* passthrough_memalign(size_t alignment, size_t size) {
+  void* p = nullptr;
+  return g_sys_posix_memalign(&p, alignment, size) == 0 ? p : nullptr;
+}
+
 char* replace_strdup(const char* s) {
   ALLOC8_SET_CALLER_RA();
   if (!s) return nullptr;
   size_t len = strlen(s) + 1;
+  ensure_init();
+  if (g_passthrough) {
+    bump(g_count_malloc_pass);
+    char* p = static_cast<char*>(g_sys_malloc(len));
+    if (p) memcpy(p, s, len);
+    return p;
+  }
   char* newStr = (char*)xxmalloc(len);
   if (newStr) {
     track_owned(newStr, len);
@@ -442,6 +461,8 @@ char* replace_strdup(const char* s) {
 
 void* replace_memalign(size_t alignment, size_t size) {
   ALLOC8_SET_CALLER_RA();
+  ensure_init();
+  if (g_passthrough) { bump(g_count_memalign_pass); return passthrough_memalign(alignment, size); }
   void* p = xxmemalign(alignment, size);
   if (p) track_owned(p, size ? size : 1);
   return p;
@@ -452,6 +473,8 @@ void* replace_aligned_alloc(size_t alignment, size_t size) {
   if (alignment == 0 || (size % alignment) != 0) {
     return nullptr;
   }
+  ensure_init();
+  if (g_passthrough) { bump(g_count_memalign_pass); return passthrough_memalign(alignment, size); }
   void* p = xxmemalign(alignment, size);
   if (p) track_owned(p, size);
   return p;
@@ -480,6 +503,8 @@ int replace_posix_memalign(void** memptr, size_t alignment, size_t size) {
 
 void* replace_valloc(size_t sz) {
   ALLOC8_SET_CALLER_RA();
+  ensure_init();
+  if (g_passthrough) { bump(g_count_memalign_pass); return passthrough_memalign(ALLOC8_PAGE_SIZE, sz); }
   void* p = xxmemalign(ALLOC8_PAGE_SIZE, sz);
   if (p) track_owned(p, sz ? sz : 1);
   return p;

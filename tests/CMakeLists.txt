@@ -120,3 +120,18 @@ if(TARGET simple_heap)
     endif()
   endif()
 endif()
+
+# Passthrough mode must hand out libSystem memory from EVERY interposed entry
+# point (strdup, aligned_alloc, valloc, ... not just malloc/calloc/realloc).
+# mmap_heap is deliberately not layered on the system malloc, so a pointer
+# that leaks out of it in passthrough is detected (simple_heap would hide it).
+if(APPLE)
+  add_library(mmap_heap SHARED mmap_heap.cpp ${ALLOC8_INTERPOSE_SOURCES})
+  target_link_libraries(mmap_heap PRIVATE alloc8::interpose)
+  target_compile_features(mmap_heap PRIVATE cxx_std_20)
+  add_executable(test_passthrough_apis test_passthrough_apis.c)
+  add_test(NAME test_passthrough_apis
+           COMMAND ${CMAKE_COMMAND} -E env
+                   "DYLD_INSERT_LIBRARIES=$<TARGET_FILE:mmap_heap>" ALLOC8_PASSTHROUGH=1
+                   $<TARGET_FILE:test_passthrough_apis>)
+endif()
