@@ -121,6 +121,34 @@ if(TARGET simple_heap)
   endif()
 endif()
 
+# Linux: interposed symbols must be exported at every version glibc-linked
+# binaries reference, not just the base version. glibc >= 2.34 binaries call
+# pthread_create@GLIBC_2.34; exported only at the base version, alloc8's
+# thread trampoline was bypassed and xxthread_init/xxthread_cleanup never ran.
+# thread_hook_heap reports its thread hooks back to the test executable.
+if(ALLOC8_PLATFORM_LINUX)
+  add_library(thread_hook_heap SHARED thread_hook_heap.cpp
+              ${ALLOC8_INTERPOSE_SOURCES} ${ALLOC8_THREAD_SOURCES})
+  target_link_libraries(thread_hook_heap PRIVATE alloc8::interpose)
+  target_compile_features(thread_hook_heap PRIVATE cxx_std_20)
+
+  add_executable(test_glibc_versions test_glibc_versions.c)
+  target_link_libraries(test_glibc_versions PRIVATE pthread dl)
+  set_target_properties(test_glibc_versions PROPERTIES ENABLE_EXPORTS ON)
+  string(REPLACE "GLIBC_" "" _alloc8_test_base "${ALLOC8_GLIBC_BASE_VERSION}")
+  if(_alloc8_test_base VERSION_GREATER_EQUAL "2.16")
+    set(_alloc8_test_aa "${ALLOC8_GLIBC_BASE_VERSION}")
+  else()
+    set(_alloc8_test_aa "GLIBC_2.16")
+  endif()
+  target_compile_definitions(test_glibc_versions PRIVATE
+    ALLOC8_TEST_GLIBC_BASE="${ALLOC8_GLIBC_BASE_VERSION}"
+    ALLOC8_TEST_ALIGNED_ALLOC_VERSION="${_alloc8_test_aa}")
+  add_test(NAME test_glibc_versions_interposed
+           COMMAND ${CMAKE_COMMAND} -E env "LD_PRELOAD=$<TARGET_FILE:thread_hook_heap>"
+                   $<TARGET_FILE:test_glibc_versions>)
+endif()
+
 # Passthrough mode must hand out libSystem memory from EVERY interposed entry
 # point (strdup, aligned_alloc, valloc, ... not just malloc/calloc/realloc).
 # mmap_heap is deliberately not layered on the system malloc, so a pointer

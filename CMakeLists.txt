@@ -118,6 +118,45 @@ if(ALLOC8_PLATFORM_LINUX)
     set(ALLOC8_ALIGNED_ALLOC_NODE "GLIBC_2.16 {\n  global:\n    aligned_alloc;\n} ${ALLOC8_GLIBC_BASE_VERSION};")
   endif()
 
+  # Interposed entry points that glibc defines at a version newer than the
+  # base. A binary linked against a glibc that has the newer version
+  # references it (pthread_create@GLIBC_2.34 since glibc 2.34, when libpthread
+  # moved into libc), and ld.so binds a versioned reference only to a
+  # definition with that exact version: exported only at the base version,
+  # the interposer is silently bypassed. So each such symbol gets a .symver
+  # wrapper at the newer version (ALLOC8_SYMVER_GLIBC_x_y, see
+  # glibc_versions.cpp / linux_threads_glibc234.cpp), keeping the base-version default
+  # for older binaries. Versions at or below the base need no wrapper (and a
+  # .symver to the base node itself is silently dropped by ld on aarch64).
+  #   reallocarray        GLIBC_2.26
+  #   pthread_create      GLIBC_2.34
+  #   free_sized,
+  #   free_aligned_sized  GLIBC_2.43
+  # Consumers that link with their own version script instead of
+  # alloc8::interpose get none of this unless they add
+  # ${ALLOC8_GLIBC_SYMVER_DEFINITIONS} to their compile definitions and
+  # define the matching nodes (with the alloc8_*_glibc* names) themselves.
+  set(ALLOC8_GLIBC_SYMVER_NODES "")
+  set(_alloc8_symver_defs "")
+  set(_alloc8_prev_node "${ALLOC8_GLIBC_BASE_VERSION}")
+  foreach(_ver_syms "2.26:alloc8_reallocarray_glibc226"
+                    "2.34:alloc8_pthread_create_glibc234"
+                    "2.43:alloc8_free_sized_glibc243,alloc8_free_aligned_sized_glibc243")
+    string(REPLACE ":" ";" _vs "${_ver_syms}")
+    list(GET _vs 0 _ver)
+    list(GET _vs 1 _syms)
+    if(_ver VERSION_GREATER _alloc8_base_ver)
+      string(REPLACE "." "_" _ver_id "${_ver}")
+      list(APPEND _alloc8_symver_defs "ALLOC8_SYMVER_GLIBC_${_ver_id}=1")
+      string(REPLACE "," ";\n    " _syms "${_syms}")
+      string(APPEND ALLOC8_GLIBC_SYMVER_NODES
+        "GLIBC_${_ver} {\n  global:\n    ${_syms};\n} ${_alloc8_prev_node};\n\n")
+      set(_alloc8_prev_node "GLIBC_${_ver}")
+    endif()
+  endforeach()
+  set(ALLOC8_GLIBC_SYMVER_DEFINITIONS "${_alloc8_symver_defs}"
+      CACHE INTERNAL "Compile definitions enabling alloc8's newer-GLIBC symbol exports")
+
   # Generate version script from template
   configure_file(
     ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/linux/version_script.map.in
@@ -129,13 +168,17 @@ if(ALLOC8_PLATFORM_LINUX)
   add_library(alloc8::interpose ALIAS alloc8_interpose)
 
   # Store paths for users to include in their targets
+  # The *_glibc* sources hold the newer-version exports; they compile to
+  # nothing without ALLOC8_GLIBC_SYMVER_DEFINITIONS.
   set(ALLOC8_INTERPOSE_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/linux/gnu_wrapper.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/linux/glibc_versions.cpp
     CACHE INTERNAL "Platform interpose sources"
   )
   # Optional thread lifecycle hooks - allocators can include this for pthread interposition
   set(ALLOC8_THREAD_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/linux/linux_threads.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/linux/linux_threads_glibc234.cpp
     CACHE INTERNAL "Optional thread interposition sources"
   )
   set(ALLOC8_VERSION_SCRIPT
@@ -155,6 +198,11 @@ if(ALLOC8_PLATFORM_LINUX)
   target_link_options(alloc8_interpose INTERFACE
     "LINKER:--version-script=${ALLOC8_VERSION_SCRIPT}"
     "LINKER:-Bsymbolic"
+  )
+  # The versioned wrappers need the nodes alloc8's version script defines,
+  # so they come with it.
+  target_compile_definitions(alloc8_interpose INTERFACE
+    ${ALLOC8_GLIBC_SYMVER_DEFINITIONS}
   )
 
 elseif(ALLOC8_PLATFORM_MACOS)

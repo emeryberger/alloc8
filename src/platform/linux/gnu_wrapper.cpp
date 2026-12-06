@@ -277,6 +277,10 @@ extern "C" {
   STRONG_REDEF3(void, free_aligned_sized, void*, size_t, size_t);
 }
 
+// ─── NEWER GLIBC SYMBOL VERSIONS ──────────────────────────────────────────────
+// reallocarray@GLIBC_2.26, free_sized / free_aligned_sized@GLIBC_2.43 are
+// exported from glibc_versions.cpp (a separate translation unit; see there).
+
 // ─── GLIBC __libc_* SYMBOLS ───────────────────────────────────────────────────
 // Some programs call these directly
 

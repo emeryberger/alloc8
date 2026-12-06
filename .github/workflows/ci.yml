@@ -19,7 +19,15 @@ jobs:
         run: cmake --build build
 
       - name: Run tests (native)
-        run: ctest --test-dir build --output-on-failure
+        run: ctest --test-dir build --output-on-failure --output-junit "$PWD/build/ctest-junit.xml"
+
+      # glibc >= 2.34 binaries call pthread_create@GLIBC_2.34; exported only at
+      # the base version, alloc8's thread hooks never ran. Must RUN here.
+      - name: Regression tests ran (glibc symbol versions)
+        run: python3 tests/ci/check_required_tests.py build/ctest-junit.xml test_glibc_versions_interposed
+
+      - name: Check newer-GLIBC symbol versions
+        run: tests/ci/check_glibc_versions.sh build/tests/libthread_hook_heap.so GLIBC_2.2.5
 
       - name: Check exported symbols
         run: |
@@ -117,6 +125,15 @@ jobs:
           echo "=== aligned_alloc export (must be at or above the aarch64 baseline GLIBC_2.17) ==="
           objdump -T build/examples/hoard/libhoard_alloc8.so | grep aligned_alloc
           objdump -T build/examples/hoard/libhoard_alloc8.so | grep aligned_alloc | grep -q "GLIBC_2.17" || exit 1
+
+      - name: Run tests
+        run: ctest --test-dir build --output-on-failure --output-junit "$PWD/build/ctest-junit.xml"
+
+      - name: Regression tests ran (glibc symbol versions)
+        run: python3 tests/ci/check_required_tests.py build/ctest-junit.xml test_glibc_versions_interposed
+
+      - name: Check newer-GLIBC symbol versions
+        run: tests/ci/check_glibc_versions.sh build/tests/libthread_hook_heap.so GLIBC_2.17
 
       - name: Test Hoard interposition - basic (LD_PRELOAD)
         run: LD_PRELOAD=build/examples/hoard/libhoard_alloc8.so ./build/tests/test_basic_alloc

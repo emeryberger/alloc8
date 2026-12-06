@@ -9,6 +9,13 @@
 # architecture's ABI baseline (aarch64 binaries reference it at GLIBC_2.17).
 # CMake substitutes it either into the base node or into a separate
 # GLIBC_2.16 node accordingly.
+#
+# NOTE: symbols glibc defines at a version newer than the base
+# (pthread_create@GLIBC_2.34, reallocarray@GLIBC_2.26, free_sized and
+# free_aligned_sized@GLIBC_2.43) stay at the base version here for older
+# binaries, and are also exported at the newer version through .symver wrappers
+# (alloc8_*_glibc*). CMake generates their nodes at the end of this file (see
+# CMakeLists.txt).
 
 @ALLOC8_GLIBC_BASE_VERSION@ {
   global:
@@ -85,7 +92,9 @@
     xxmalloc_lock;
     xxmalloc_unlock;
 
-    # Thread lifecycle hooks (optional, for thread-aware allocators)
+    # Thread lifecycle hooks (optional, for thread-aware allocators).
+    # pthread_exit has a single version (the base) in every glibc;
+    # pthread_create is also exported @GLIBC_2.34 (see the nodes below).
     pthread_create;
     pthread_exit;
     xxthread_init;
@@ -97,3 +106,5 @@
 };
 
 @ALLOC8_ALIGNED_ALLOC_NODE@
+
+@ALLOC8_GLIBC_SYMVER_NODES@
