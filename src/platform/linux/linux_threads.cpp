@@ -199,4 +199,8 @@ ATTRIBUTE_EXPORT void pthread_exit(void* value_ptr) {
   alloc8_pthread_exit(value_ptr);
 }
 
+// pthread_create@GLIBC_2.34 is exported from linux_threads_glibc234.cpp (a
+// separate translation unit; see glibc_symver.h). pthread_exit kept its single
+// base version in glibc 2.34, so it needs no second export.
+
 } // extern "C"
