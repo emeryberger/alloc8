@@ -70,6 +70,9 @@ jobs:
       - name: Test DieHard threadtest (LD_PRELOAD)
         run: LD_PRELOAD=build/examples/diehard/libdiehard_alloc8.so ./build/tests/threadtest 4 100 1000
 
+      - name: Test DieHard C++ operator bindings (LD_PRELOAD)
+        run: LD_PRELOAD=build/examples/diehard/libdiehard_alloc8.so ./build/tests/test_cxx_operators
+
   build-linux-hoard:
     runs-on: ubuntu-latest
     steps:
@@ -104,6 +107,9 @@ jobs:
 
       - name: Test Hoard threadtest (LD_PRELOAD)
         run: LD_PRELOAD=build/examples/hoard/libhoard_alloc8.so ./build/tests/threadtest 4 100 1000
+
+      - name: Test Hoard C++ operator bindings (LD_PRELOAD)
+        run: LD_PRELOAD=build/examples/hoard/libhoard_alloc8.so ./build/tests/test_cxx_operators
 
   # arm64: same as build-linux-hoard but on the aarch64 glibc ABI
   # (baseline GLIBC_2.17). Guards the aligned_alloc symbol-versioning
@@ -143,6 +149,9 @@ jobs:
 
       - name: Test Hoard threadtest (LD_PRELOAD)
         run: LD_PRELOAD=build/examples/hoard/libhoard_alloc8.so ./build/tests/threadtest 4 100 1000
+
+      - name: Test Hoard C++ operator bindings (LD_PRELOAD)
+        run: LD_PRELOAD=build/examples/hoard/libhoard_alloc8.so ./build/tests/test_cxx_operators
 
   build-macos:
     runs-on: macos-latest

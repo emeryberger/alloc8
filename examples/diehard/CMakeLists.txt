@@ -221,17 +221,24 @@ global:
     posix_memalign;
     strdup;
     strndup;
-    _Znwm*;
-    _Znam*;
-    _ZdlPv*;
-    _ZdaPv*;
-    _ZdlPvm*;
-    _ZdaPvm*;
 local:
-    *;
+    [!_]*;
+    _[!Z]*;
+    _Z[!nd]*;
+    _Zn[!wa]*;
+    _Zd[!la]*;
   };
 ")
+  # The C++ operators are deliberately NOT in the GLIBC_2.2.5 node: programs
+  # reference them at libstdc++'s versions (_Znwm@GLIBCXX_3.4, aligned forms
+  # @CXXABI_1.3.11), which ld.so binds only to the same version or to an
+  # unversioned definition, so versioning them GLIBC_2.2.5 silently sent every
+  # new/delete to libstdc++. The local: globs hide everything except the
+  # _Znw*/_Zna*/_Zdl*/_Zda* families, which stay exported unversioned. Same
+  # scheme as src/platform/linux/version_script.map.in; test_cxx_operators
+  # checks it.
   target_link_options(diehard_alloc8 PRIVATE "LINKER:--version-script=${DIEHARD_VERS_SCRIPT}")
+  set_property(TARGET diehard_alloc8 APPEND PROPERTY LINK_DEPENDS ${DIEHARD_VERS_SCRIPT})
 endif()
 
 set_target_properties(diehard_alloc8 PROPERTIES

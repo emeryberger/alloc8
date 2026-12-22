@@ -4,8 +4,10 @@
 // glibc's), plus xxthread_init / xxthread_cleanup hooks. Each block carries a
 // magic word in its header, so the test can tell an alloc8-served pointer from
 // one that glibc's own allocator handed out after ld.so bypassed the
-// interposer. The hooks report to the test program through weak callbacks the
-// executable exports.
+// interposer. The hooks, and every free of one of the heap's own pointers,
+// report to the test program through weak callbacks the executable exports.
+// (They are callbacks INTO the executable because alloc8's version script
+// exports only the allocator API from the heap.)
 #include <alloc8/alloc8.h>
 
 #include <atomic>
@@ -19,6 +21,7 @@
 extern "C" {
 __attribute__((weak, visibility("default"))) void alloc8_test_on_thread_init(void);
 __attribute__((weak, visibility("default"))) void alloc8_test_on_thread_cleanup(void);
+__attribute__((weak, visibility("default"))) void alloc8_test_on_free(void* p);
 }
 
 namespace {
@@ -56,7 +59,14 @@ class ThreadHookHeap {
     return reinterpret_cast<void*>(u);
   }
   void* malloc(size_t sz) { return memalign(16, sz); }
-  void free(void*) {}
+  // Bump allocator: never reuses memory, but reports each free of one of its
+  // own pointers, so tests can check that a deallocation reached the heap.
+  void free(void* p) {
+    char* a = base_.load(std::memory_order_acquire);
+    auto u = reinterpret_cast<uintptr_t>(p);
+    auto b = reinterpret_cast<uintptr_t>(a);
+    if (a && u >= b + kHdr && u < b + kArena && alloc8_test_on_free) alloc8_test_on_free(p);
+  }
   size_t getSize(void* p) { return p ? reinterpret_cast<uint64_t*>(p)[-1] : 0; }
   void lock() {}
   void unlock() {}

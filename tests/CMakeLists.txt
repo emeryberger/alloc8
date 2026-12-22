@@ -147,6 +147,19 @@ if(ALLOC8_PLATFORM_LINUX)
   add_test(NAME test_glibc_versions_interposed
            COMMAND ${CMAKE_COMMAND} -E env "LD_PRELOAD=$<TARGET_FILE:thread_hook_heap>"
                    $<TARGET_FILE:test_glibc_versions>)
+
+  # Every operator new/delete reference must bind to the preloaded library,
+  # whatever version the C++ runtime requests (see the version script).
+  # Must be a PIE: see the comment at the top of the test.
+  add_executable(test_cxx_operators test_cxx_operators.cpp)
+  target_link_libraries(test_cxx_operators PRIVATE dl)
+  target_compile_features(test_cxx_operators PRIVATE cxx_std_17)
+  set_target_properties(test_cxx_operators PROPERTIES POSITION_INDEPENDENT_CODE ON)
+  target_link_options(test_cxx_operators PRIVATE -pie)
+  set_target_properties(test_cxx_operators PROPERTIES ENABLE_EXPORTS ON)
+  add_test(NAME test_cxx_operators_interposed
+           COMMAND ${CMAKE_COMMAND} -E env "LD_PRELOAD=$<TARGET_FILE:thread_hook_heap>"
+                   $<TARGET_FILE:test_cxx_operators> --provenance)
 endif()
 
 # Passthrough mode must hand out libSystem memory from EVERY interposed entry

@@ -58,27 +58,8 @@
     __libc_realloc;
     __libc_memalign;
 
-    # C++ operators
-    _Znwm;                    # operator new(size_t)
-    _Znam;                    # operator new[](size_t)
-    _ZdlPv;                   # operator delete(void*)
-    _ZdaPv;                   # operator delete[](void*)
-    _ZnwmRKSt9nothrow_t;      # operator new(size_t, nothrow)
-    _ZnamRKSt9nothrow_t;      # operator new[](size_t, nothrow)
-    _ZdlPvRKSt9nothrow_t;     # operator delete(void*, nothrow)
-    _ZdaPvRKSt9nothrow_t;     # operator delete[](void*, nothrow)
-    _ZdlPvm;                  # operator delete(void*, size_t)
-    _ZdaPvm;                  # operator delete[](void*, size_t)
-
-    # C++17 aligned new/delete
-    _ZnwmSt11align_val_t;     # operator new(size_t, align_val_t)
-    _ZnamSt11align_val_t;     # operator new[](size_t, align_val_t)
-    _ZdlPvSt11align_val_t;    # operator delete(void*, align_val_t)
-    _ZdaPvSt11align_val_t;    # operator delete[](void*, align_val_t)
-
-    # C++14+17 sized + aligned delete
-    _ZdlPvmSt11align_val_t;   # operator delete(void*, size_t, align_val_t)
-    _ZdaPvmSt11align_val_t;   # operator delete[](void*, size_t, align_val_t)
+    # C++ operators new/delete are deliberately NOT listed here; see the
+    # local: patterns below.
 
     # xxmalloc interface (for debugging/direct calls)
     xxmalloc;
@@ -101,8 +82,33 @@
     xxthread_cleanup;
     xxthread_created_flag;
 
+  # Hide everything EXCEPT the operator new/delete families. Their mangled
+  # names all begin _Znw / _Zna (new, new[]) or _Zdl / _Zda (delete,
+  # delete[]); these globs match every other name, including all of
+  # alloc8's and the allocator's own C++ symbols (_ZN... is a different
+  # letter from _Zn...). What they leave visible is exactly the operators
+  # src/common/new_delete.inc defines, exported UNVERSIONED.
+  #
+  # Unversioned is what makes them interpose. Programs reference the
+  # operators at libstdc++'s versions -- _Znwm@GLIBCXX_3.4,
+  # _ZdlPvm@CXXABI_1.3.9, the C++17 aligned forms @CXXABI_1.3.11 -- and
+  # ld.so binds a versioned reference only to a definition with the SAME
+  # version, or to an unversioned one. Listed in the GLIBC node above they
+  # carried GLIBC_2.2.5, matched no program's reference, and every new and
+  # delete silently went to libstdc++ (which then called our malloc/free:
+  # correct, but an extra call, PLT jump and new-handler loop per
+  # operation, and the aligned nothrow forms were not exported at all).
+  # Unversioned definitions match whatever version a binary requests, so
+  # this needs no table of libstdc++ versions and keeps working for
+  # operators and versions added later (and for libc++-linked binaries,
+  # whose references are unversioned). tests/test_cxx_operators.cpp checks
+  # it.
   local:
-    *;
+    [!_]*;
+    _[!Z]*;
+    _Z[!nd]*;
+    _Zn[!wa]*;
+    _Zd[!la]*;
 };
 
 @ALLOC8_ALIGNED_ALLOC_NODE@

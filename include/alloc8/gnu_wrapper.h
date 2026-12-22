@@ -382,6 +382,14 @@ void operator delete[](void* ptr, std::align_val_t) noexcept {
   if (ptr) alloc8_internal::do_free(ptr);
 }
 
+void operator delete(void* ptr, std::align_val_t, const std::nothrow_t&) noexcept {
+  if (ptr) alloc8_internal::do_free(ptr);
+}
+
+void operator delete[](void* ptr, std::align_val_t, const std::nothrow_t&) noexcept {
+  if (ptr) alloc8_internal::do_free(ptr);
+}
+
 void operator delete(void* ptr, size_t sz, std::align_val_t al) noexcept {
   if (ptr) alloc8_internal::do_free_aligned_sized(ptr, static_cast<size_t>(al), sz);
 }
