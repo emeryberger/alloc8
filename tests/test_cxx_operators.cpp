@@ -47,6 +47,14 @@ static bool heap_owns(const void* p) {
   return p && static_cast<const uint64_t*>(p)[-2] == THREAD_HOOK_HEAP_MAGIC;
 }
 
+// The sized forms are declared by <new> only with sized deallocation enabled,
+// which clang before 19 leaves off by default; declaring them here (a program
+// may declare the replaceable allocation functions) keeps the test portable.
+void operator delete(void*, std::size_t) noexcept;
+void operator delete[](void*, std::size_t) noexcept;
+void operator delete(void*, std::size_t, std::align_val_t) noexcept;
+void operator delete[](void*, std::size_t, std::align_val_t) noexcept;
+
 static int failures = 0;
 
 // The preloaded library: whoever provides malloc (it is searched first).
