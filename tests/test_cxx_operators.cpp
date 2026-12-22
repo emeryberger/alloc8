@@ -67,7 +67,7 @@ static void check(const void* base, const char* what, const void* fn) {
     where = info.dli_fname ? info.dli_fname : "?";
     in_heap = info.dli_fbase == base;
   }
-  std::printf("  %s  %-48s -> %s\n", in_heap ? "ok  " : "FAIL", what, where);
+  std::printf("  %s  %-70s -> %s\n", in_heap ? "ok  " : "FAIL", what, where);
   if (!in_heap) failures++;
 }
 
@@ -82,10 +82,13 @@ int main(int argc, char** argv) {
   const void* base = heap_base();
   {
     // Without a preload, malloc is libc's: say so plainly rather than
-    // reporting 20 confusing per-operator failures.
+    // reporting 20 confusing per-operator failures. Compare against libc's
+    // own malloc, not some other libc function: allocators may replace
+    // those too (Smash interposes printf).
     Dl_info info;
-    if (base && dladdr(reinterpret_cast<void*>(&std::printf), &info) &&
-        info.dli_fbase == base) {
+    void* libc = dlopen("libc.so.6", RTLD_NOLOAD | RTLD_LAZY);
+    void* libc_malloc = libc ? dlsym(libc, "malloc") : nullptr;
+    if (base && libc_malloc && dladdr(libc_malloc, &info) && info.dli_fbase == base) {
       std::printf("FAIL: malloc comes from libc; run with LD_PRELOAD=<allocator>\n");
       return 1;
     }
@@ -98,7 +101,7 @@ int main(int argc, char** argv) {
   using std::align_val_t;
   using std::nothrow_t;
 
-#define OP(expr, sig) check(base, #sig, addr<sig>(expr))
+#define OP(expr, sig) check(base, #expr " " #sig, addr<sig>(expr))
   // Throwing and nothrow new/delete (C++98).
   OP(&::operator new,      void*(size_t));
   OP(&::operator new[],    void*(size_t));
