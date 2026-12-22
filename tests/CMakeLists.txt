@@ -156,9 +156,10 @@ if(ALLOC8_PLATFORM_LINUX)
   target_compile_features(test_cxx_operators PRIVATE cxx_std_17)
   set_target_properties(test_cxx_operators PROPERTIES POSITION_INDEPENDENT_CODE ON)
   target_link_options(test_cxx_operators PRIVATE -pie)
+  set_target_properties(test_cxx_operators PROPERTIES ENABLE_EXPORTS ON)
   add_test(NAME test_cxx_operators_interposed
            COMMAND ${CMAKE_COMMAND} -E env "LD_PRELOAD=$<TARGET_FILE:thread_hook_heap>"
-                   $<TARGET_FILE:test_cxx_operators>)
+                   $<TARGET_FILE:test_cxx_operators> --provenance)
 endif()
 
 # Passthrough mode must hand out libSystem memory from EVERY interposed entry

@@ -4,6 +4,12 @@
 //
 // Run with LD_PRELOAD=libthread_hook_heap.so (or any allocator built on alloc8).
 //
+// Part 2 (--provenance, which ctest passes) checks PROVENANCE against
+// libthread_hook_heap.so specifically: every new variant must return memory
+// carrying that heap's header magic, and every delete variant must hand
+// exactly that pointer back to the heap, which reports it through the
+// alloc8_test_on_free callback this executable exports.
+//
 // A program linked against libstdc++ references the operators at
 // libstdc++'s versions (_Znwm@GLIBCXX_3.4, _ZdlPvm@CXXABI_1.3.9, the C++17
 // aligned forms @CXXABI_1.3.11, ...). ld.so binds a versioned reference only
@@ -23,7 +29,23 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <new>
+
+// Must match thread_hook_heap.cpp.
+#define THREAD_HOOK_HEAP_MAGIC 0xa110c8a110c8a110ULL
+
+static size_t g_frees = 0;
+static void* g_last_freed = nullptr;
+// Called by thread_hook_heap for every free of one of its own pointers.
+extern "C" __attribute__((visibility("default"))) void alloc8_test_on_free(void* p) {
+  g_frees++;
+  g_last_freed = p;
+}
+
+static bool heap_owns(const void* p) {
+  return p && static_cast<const uint64_t*>(p)[-2] == THREAD_HOOK_HEAP_MAGIC;
+}
 
 static int failures = 0;
 
@@ -55,7 +77,8 @@ static const void* addr(Sig* f) {
   return reinterpret_cast<const void*>(f);
 }
 
-int main() {
+int main(int argc, char** argv) {
+  bool provenance = argc > 1 && std::strcmp(argv[1], "--provenance") == 0;
   const void* base = heap_base();
   {
     // Without a preload, malloc is libc's: say so plainly rather than
@@ -100,6 +123,88 @@ int main() {
   OP(&::operator delete,   void(void*, size_t, align_val_t) noexcept);
   OP(&::operator delete[], void(void*, size_t, align_val_t) noexcept);
 #undef OP
+
+  // Provenance. Calls go through volatile function pointers so the compiler
+  // cannot elide a new/delete pair or substitute a builtin.
+  if (provenance) {
+    const align_val_t al{256};
+    const nothrow_t& nt = std::nothrow;
+    // One check per new variant: the pointer is the heap's, aligned as asked,
+    // and writable over its whole extent.
+    auto served = [&](const char* what, void* q, size_t n, size_t align) {
+      bool ok = heap_owns(q) && reinterpret_cast<uintptr_t>(q) % align == 0;
+      if (ok) std::memset(q, 0xab, n);
+      std::printf("  %s  %-48s served by the preloaded heap\n", ok ? "ok  " : "FAIL", what);
+      if (!ok) failures++;
+      return q;
+    };
+    // One check per delete variant: exactly one free reached the heap, and
+    // it was this pointer. (The count is read immediately around the call.)
+    void* q;
+    auto returned = [&](const char* what, size_t before) {
+      size_t d = g_frees - before;
+      bool ok = d == 1 && g_last_freed == q;
+      std::printf("  %s  %-48s returned to the preloaded heap (%zu)\n",
+                  ok ? "ok  " : "FAIL", what, d);
+      if (!ok) failures++;
+    };
+    size_t b;
+    void* (*volatile nw)(size_t) = &::operator new;
+    void* (*volatile nwa)(size_t) = &::operator new[];
+    void* (*volatile nwn)(size_t, const nothrow_t&) noexcept = &::operator new;
+    void* (*volatile nwan)(size_t, const nothrow_t&) noexcept = &::operator new[];
+    void* (*volatile nwal)(size_t, align_val_t) = &::operator new;
+    void* (*volatile nwaal)(size_t, align_val_t) = &::operator new[];
+    void* (*volatile nwaln)(size_t, align_val_t, const nothrow_t&) noexcept = &::operator new;
+    void* (*volatile nwaaln)(size_t, align_val_t, const nothrow_t&) noexcept = &::operator new[];
+    void (*volatile dl)(void*) noexcept = &::operator delete;
+    void (*volatile dla)(void*) noexcept = &::operator delete[];
+    void (*volatile dln)(void*, const nothrow_t&) noexcept = &::operator delete;
+    void (*volatile dlan)(void*, const nothrow_t&) noexcept = &::operator delete[];
+    void (*volatile dls)(void*, size_t) noexcept = &::operator delete;
+    void (*volatile dlas)(void*, size_t) noexcept = &::operator delete[];
+    void (*volatile dlal)(void*, align_val_t) noexcept = &::operator delete;
+    void (*volatile dlaal)(void*, align_val_t) noexcept = &::operator delete[];
+    void (*volatile dlaln)(void*, align_val_t, const nothrow_t&) noexcept = &::operator delete;
+    void (*volatile dlaaln)(void*, align_val_t, const nothrow_t&) noexcept = &::operator delete[];
+    void (*volatile dlsal)(void*, size_t, align_val_t) noexcept = &::operator delete;
+    void (*volatile dlasal)(void*, size_t, align_val_t) noexcept = &::operator delete[];
+    q = served("new(size_t)", nw(40), 40, 16);
+    b = g_frees; dl(q); returned("delete(void*)", b);
+    q = served("new[](size_t)", nwa(40), 40, 16);
+    b = g_frees; dla(q); returned("delete[](void*)", b);
+    q = served("new(size_t, nothrow)", nwn(40, nt), 40, 16);
+    b = g_frees; dln(q, nt); returned("delete(void*, nothrow)", b);
+    q = served("new[](size_t, nothrow)", nwan(40, nt), 40, 16);
+    b = g_frees; dlan(q, nt); returned("delete[](void*, nothrow)", b);
+    q = served("new(size_t) [for sized delete]", nw(40), 40, 16);
+    b = g_frees; dls(q, 40); returned("delete(void*, size_t)", b);
+    q = served("new[](size_t) [for sized delete]", nwa(40), 40, 16);
+    b = g_frees; dlas(q, 40); returned("delete[](void*, size_t)", b);
+    q = served("new(size_t, align_val_t)", nwal(40, al), 40, 256);
+    b = g_frees; dlal(q, al); returned("delete(void*, align_val_t)", b);
+    q = served("new[](size_t, align_val_t)", nwaal(40, al), 40, 256);
+    b = g_frees; dlaal(q, al); returned("delete[](void*, align_val_t)", b);
+    q = served("new(size_t, align_val_t, nothrow)", nwaln(40, al, nt), 40, 256);
+    b = g_frees; dlaln(q, al, nt); returned("delete(void*, align_val_t, nothrow)", b);
+    q = served("new[](size_t, align_val_t, nothrow)", nwaaln(40, al, nt), 40, 256);
+    b = g_frees; dlaaln(q, al, nt); returned("delete[](void*, align_val_t, nothrow)", b);
+    q = served("new(size_t, align_val_t) [for sized]", nwal(40, al), 40, 256);
+    b = g_frees; dlsal(q, 40, al); returned("delete(void*, size_t, align_val_t)", b);
+    q = served("new[](size_t, align_val_t) [for sized]", nwaal(40, al), 40, 256);
+    b = g_frees; dlasal(q, 40, al); returned("delete[](void*, size_t, align_val_t)", b);
+
+    // New-expressions, as a program writes them.
+    struct alignas(256) Big { char c[256]; };
+    int* volatile pi = new int(42);
+    q = pi;
+    served("new int (expression)", pi, sizeof(int), alignof(int));
+    b = g_frees; delete pi; returned("delete int (expression)", b);
+    Big* volatile pb = new Big[3];
+    q = pb;
+    served("new Big[3], alignas(256) (expression)", pb, 3 * sizeof(Big), 256);
+    b = g_frees; delete[] pb; returned("delete[] Big (expression)", b);
+  }
 
   // The interposed operators must also work.
   int* p = new int(42);
