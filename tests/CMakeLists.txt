@@ -128,7 +128,8 @@ endif()
 # thread_hook_heap reports its thread hooks back to the test executable.
 if(ALLOC8_PLATFORM_LINUX)
   add_library(thread_hook_heap SHARED thread_hook_heap.cpp
-              ${ALLOC8_INTERPOSE_SOURCES} ${ALLOC8_THREAD_SOURCES})
+              ${ALLOC8_INTERPOSE_SOURCES} ${ALLOC8_THREAD_SOURCES}
+              ${ALLOC8_COMMON_SOURCES}) # must link alongside the others, as in the README
   target_link_libraries(thread_hook_heap PRIVATE alloc8::interpose)
   target_compile_features(thread_hook_heap PRIVATE cxx_std_20)
 

@@ -67,8 +67,9 @@ target_include_directories(alloc8_headers INTERFACE
 target_compile_features(alloc8_headers INTERFACE cxx_std_20)
 
 # ─── COMMON WRAPPER LIBRARY (OBJECT) ───────────────────────────────────────────
-# On Windows, operator new/delete are hooked via Detours, not by redefining them
-if(WIN32)
+# On Windows, operator new/delete are hooked via Detours, not by redefining them.
+# On Linux, gnu_wrapper.cpp already defines them.
+if(WIN32 OR ALLOC8_PLATFORM_LINUX)
   add_library(alloc8_common OBJECT
     src/common/wrapper_common.cpp
   )
